@@ -34,7 +34,8 @@ class PinnedPriceTableTest(unittest.TestCase):
         for model, want in (
             ("gemini-3.8-flash", (0.75, 3.75, 0.075, 0.75)),
             ("kimi-k2.7-code", (0.95, 4.0, 0.19, 0.95)),
-            ("deepseek-chat", (0.32, 0.89, 0.07, 0.32)),
+            ("deepseek-chat", (0.2574, 1.0287, 0.07, 0.2574)),
+            ("gpt-5-mini", (0.25, 2.0, 0.03, 0.25)),
             ("gpt-5.6-sol", (5.5, 33.0, 0.55, 6.875)),
             ("gpt-oss-120b-medium", (0.09, 0.36, 0.075, 0.09)),
             ("claude-opus-5.6", (4.0, 20.0, 0.2, 5.0)),
