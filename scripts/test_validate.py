@@ -6,6 +6,10 @@ import tempfile
 import unittest
 import unittest.mock
 
+from jsonschema import ValidationError
+
+import validate
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SCHEMA = os.path.join(ROOT, "schema", "result.schema.json")
@@ -234,6 +238,116 @@ class ValidateTest(unittest.TestCase):
         r = run([rec])
         self.assertEqual(r.returncode, 1)
         self.assertIn("?: <root>:", r.stderr)
+
+    def test_unexpected_property_is_not_named(self):
+        # additionalProperties names the offending property in its message;
+        # the property name and its value come from the record, so neither
+        # may appear in the output (#221).
+        rec = self.sample()[0]
+        rec["source"]["oops_a_typo_field"] = "leaked-cluster-label"
+        r = run([rec])
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("oops_a_typo_field", r.stderr)
+        self.assertNotIn("leaked-cluster-label", r.stderr)
+        self.assertIn("source", r.stderr)
+
+    def test_error_messages_name_the_schema_constraint_not_the_value(self):
+        rec = self.sample()[0]
+        rec["schema_version"] = "3"
+        rec["synthetic"] = "yes"
+        rec["outcome"]["review_confidence"] = 5
+        rec["id"] = "short"
+        r = run([rec])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is not one of the allowed values", r.stderr)   # enum
+        self.assertIn("is not of type", r.stderr)                     # type
+        self.assertIn("is greater than 1", r.stderr)                  # maximum
+        self.assertIn("is shorter than 8 characters", r.stderr)       # minLength
+        for echoed in ("'3'", "'yes'", "5 is"):
+            self.assertNotIn(echoed, r.stderr)
+
+
+class ErrorMessageTest(unittest.TestCase):
+    """Unit tests for validate.error_message (the value-free rendering)."""
+
+    def error(self, validator, validator_value, instance=None):
+        # the message deliberately embeds the instance, like jsonschema's
+        # own rendering; error_message must never return it
+        return ValidationError(
+            f"leaky {instance!r}", validator=validator,
+            validator_value=validator_value, instance=instance)
+
+    def test_required_names_only_the_missing_properties(self):
+        err = self.error("required", ["a", "b", "c"], instance={"a": 1, "c": 2})
+        self.assertEqual(validate.error_message(err), "is missing required property 'b'")
+
+    def test_required_with_a_non_object_instance(self):
+        # nothing is present, so every required property counts as missing
+        err = self.error("required", ["a"], instance="not an object")
+        self.assertEqual(validate.error_message(err), "is missing required property 'a'")
+
+    def test_composite_keywords_name_the_alternatives(self):
+        expected = {
+            "anyOf": "does not match any allowed form",
+            "oneOf": "does not match exactly one allowed form",
+        }
+        for keyword, message in expected.items():
+            with self.subTest(keyword=keyword):
+                self.assertEqual(
+                    validate.error_message(self.error(keyword, [{"type": "string"}], instance=7)),
+                    message)
+
+    def test_bounds_render_the_schema_side_limit(self):
+        cases = {
+            "minimum": "is less than 3",
+            "maximum": "is greater than 3",
+            "minLength": "is shorter than 3 characters",
+            "maxLength": "is longer than 3 characters",
+        }
+        for keyword, expected in cases.items():
+            with self.subTest(keyword=keyword):
+                message = validate.error_message(self.error(keyword, 3, instance=9))
+                self.assertEqual(message, expected)
+                self.assertNotIn("9", message)
+
+    def test_scalar_keywords_render_the_schema_side(self):
+        cases = {
+            "pattern": ("^a+$", "does not match the required pattern '^a+$'"),
+            "format": ("date-time", "is not a valid 'date-time'"),
+            "type": ("string", "is not of type 'string'"),
+            "enum": (["a", "b"], 'is not one of the allowed values ["a", "b"]'),
+            "const": (True, "is not the required value true"),
+        }
+        for keyword, (constraint, expected) in cases.items():
+            with self.subTest(keyword=keyword):
+                message = validate.error_message(self.error(keyword, constraint, instance="leak"))
+                self.assertEqual(message, expected)
+
+    def test_type_accepts_a_list_of_types(self):
+        err = self.error("type", ["boolean", "null"], instance="leak")
+        self.assertEqual(
+            validate.error_message(err), 'is not of type ["boolean", "null"]')
+
+    def test_not_names_the_withheld_consent_property(self):
+        # the consent rules land here: task carrying 'repo' (source 'org')
+        # without consent; the message names the schema-side property only
+        err = self.error("not", {"required": ["repo"]}, instance={"repo": "leak"})
+        message = validate.error_message(err)
+        self.assertEqual(message, "must not carry 'repo' here (the schema withholds it without consent)")
+        self.assertNotIn("leak", message)
+
+    def test_not_with_a_complex_shape_renders_the_subschema(self):
+        err = self.error("not", {"type": "object"}, instance={"repo": "leak"})
+        message = validate.error_message(err)
+        self.assertIn("is not allowed here", message)
+        self.assertIn('"type"', message)
+        self.assertNotIn("leak", message)
+
+    def test_unknown_keyword_falls_back_to_the_keyword(self):
+        err = self.error("dependentSchemas", {}, instance="leak")
+        self.assertEqual(
+            validate.error_message(err),
+            "failed the 'dependentSchemas' constraint")
 
 
 class ParallelValidateTest(unittest.TestCase):
