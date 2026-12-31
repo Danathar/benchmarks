@@ -15,6 +15,15 @@ ce = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ce)
 
 
+def result_validator():
+    """The schema CI enforces on data/**, so tests can assert an emitted
+    record passes it, not just the shapes the converter meant to produce."""
+    schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "schema", "result.schema.json")
+    with open(schema_path) as f:
+        return Draft202012Validator(json.load(f), format_checker=FormatChecker())
+
+
 def bundle(**kw):
     b = {
         "repo": "acme/widgets",
@@ -173,6 +182,17 @@ class PrRecordBaseTest(unittest.TestCase):
         self.assertEqual(out["review_verdict"], "comment")
         self.assertNotIn("review_confidence", out)
         self.assertNotIn("reviewer_models", out)
+
+    def test_no_times_omits_derived_fields(self):
+        # No merge/outcome/backfill block and no parseable created_at: the
+        # derived times are omitted rather than crashing on round(None).
+        # Unit-level counterpart of #251's end-to-end
+        # test_bundle_without_times_omits_optional_fields_and_validates,
+        # pinning pr_record_base directly without the converter around it.
+        _, out, _, _, _, _ = self.base([bundle(merge=None, created_at=None)])
+        self.assertNotIn("wall_clock_s", out)
+        self.assertNotIn("opened_at", out)
+        self.assertNotIn("merged_at", out)
 
 
 class ConvertTest(unittest.TestCase):
@@ -382,14 +402,20 @@ class ConvertTest(unittest.TestCase):
         _, b = self.run_convert([bundle()])
         self.assertEqual([r["id"] for r in a], [r["id"] for r in b])
 
+    def test_sentinel_findings_counted_end_to_end(self):
+        # End-to-end counterpart of #251's unit-level
+        # PrRecordBaseTest.test_sentinel_findings_counted (#246): a bundle
+        # carrying sentinel findings must publish the element count through
+        # the full conversion run, not only from pr_record_base.
+        rc, recs = self.run_convert([bundle(sentinel=[{"rule": "x"}, {"rule": "y"}])])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["quality"]["sentinel_findings"] for r in recs], [2])
+
     def test_output_validates_against_result_schema(self):
         # The converter's records must pass the same schema CI enforces on
         # data/**, for both private repos (no source.org) and repos listed in
         # --public-repos (source.org published, so repo_consent must be true).
-        schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   "schema", "result.schema.json")
-        with open(schema_path) as f:
-            validator = Draft202012Validator(json.load(f), format_checker=FormatChecker())
+        validator = result_validator()
         vs = [{"verdict": "approve", "model": "gpt-6", "backend": "codex", "confidence": 0.9}]
         with tempfile.TemporaryDirectory() as d:
             public = os.path.join(d, "public-repos.txt")
@@ -418,10 +444,7 @@ class ConvertTest(unittest.TestCase):
         # No merge/outcome/backfill timestamps and no created_at: the record
         # must publish without wall_clock_s/opened_at/merged_at rather than
         # crash on round(None), and still pass the real schema.
-        schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   "schema", "result.schema.json")
-        with open(schema_path) as f:
-            validator = Draft202012Validator(json.load(f), format_checker=FormatChecker())
+        validator = result_validator()
         b = bundle(merge=None, outcome={"state": "closed"}, created_at=None, updated_at=None)
         rc, recs = self.run_convert([b])
         self.assertEqual(rc, 0)
