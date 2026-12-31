@@ -273,6 +273,18 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("acme/widgets#7: review verdicts without any model, no reviewer record written",
                       err.getvalue())
 
+    def test_partial_model_verdicts_still_write_reviewer_record(self):
+        # Some verdicts carry a model: a reviewer record exists, so the
+        # model-less verdicts are not a drop and must not warn.
+        vs = [{"verdict": "approve"}, {"verdict": "comment", "model": "gpt-6", "backend": "codex"}]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, recs = self.run_convert([bundle(author={"kind": "human", "login": "x"}, verdicts=vs)])
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["agent"]["role"] for r in recs], ["reviewer"])
+        self.assertIn("skipped_no_model=0+0", err.getvalue())
+        self.assertNotIn("WARN", err.getvalue())
+
     def test_clean_run_reports_zero_skips_and_no_warn(self):
         vs = [{"verdict": "approve", "model": "gpt-6", "backend": "codex"}]
         err = io.StringIO()
