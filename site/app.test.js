@@ -144,6 +144,23 @@ test("rankedView: only canonical kinds, and issue-fix only with a size bucket, r
   // The count the page shows to explain a thin table: records, not cells.
   assert.equal(app.unrankedCount(cells), 14463 + 860 + 7 + 9);
   assert.equal(app.unrankedCount(cells.slice(0, 4)), 0);
+  assert.deepEqual(app.unrankedBreakdown(cells), {
+    total: 14463 + 860 + 7 + 9,
+    missingSize: 7 + 9,
+    otherKind: 14463 + 860,
+  });
+  assert.equal(
+    app.unrankedLabel({ total: 10, missingSize: 0, otherKind: 10 }),
+    "records in this selection are stored but not ranked"
+  );
+  assert.equal(
+    app.unrankedLabel({ total: 16, missingSize: 16, otherKind: 0 }),
+    "records in this selection are stored but not ranked (issue-fix missing size.bucket)"
+  );
+  assert.equal(
+    app.unrankedLabel({ total: 15339, missingSize: 16, otherKind: 15323 }),
+    "records in this selection are stored but not ranked (16 issue-fix missing size.bucket, 15,323 non-canonical kind)"
+  );
 });
 
 test("index.html ships a CSP meta that forbids inline script", () => {

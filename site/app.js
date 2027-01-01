@@ -202,7 +202,17 @@
     history.replaceState(null, "", url);
   }
 
-  function renderStats(cells, unrankedN) {
+  function unrankedLabel(unranked) {
+    const u = typeof unranked === "number" ? { total: unranked, missingSize: 0, otherKind: unranked } : unranked;
+    if (!u || !(u.total > 0)) return "";
+    if (!(u.missingSize > 0)) return "records in this selection are stored but not ranked";
+    if (u.otherKind > 0) {
+      return `records in this selection are stored but not ranked (${fmtInt(u.missingSize)} issue-fix missing size.bucket, ${fmtInt(u.otherKind)} non-canonical kind)`;
+    }
+    return "records in this selection are stored but not ranked (issue-fix missing size.bucket)";
+  }
+
+  function renderStats(cells, unranked) {
     const t = aggregate(cells, () => "all")[0] || emptyGroup("all");
     const hives = new Set(cells.map((c) => c.hive_id)).size;
     const models = new Set(cells.filter((c) => c.canonical).map((c) => `${c.vendor}/${c.canonical}`)).size;
@@ -215,8 +225,9 @@
       [t.n ? fmtPct((t.cost_basis_n.reported + t.cost_basis_n.tokens_x_pricing) / t.n) : "—", `records with PR-attributed cost; ${t.n ? fmtPct(t.cost_basis_n.fleet_model_median / t.n) : "—"} fleet-median imputed`],
     ];
     // Explain a thin table: records in the current selection that METHODOLOGY.md §1
-    // keeps stored but off the leaderboard.
-    if (unrankedN > 0) tiles.push([fmtInt(unrankedN), "records in this selection are stored but not ranked"]);
+    // keeps stored but off the leaderboard, attributing bucketless issue-fix records.
+    const unrankedTotal = typeof unranked === "number" ? unranked : (unranked && unranked.total) || 0;
+    if (unrankedTotal > 0) tiles.push([fmtInt(unrankedTotal), unrankedLabel(unranked)]);
     $("#stats").innerHTML = tiles.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
   }
 
@@ -265,7 +276,15 @@
   const RANKED_KINDS = ["issue-fix", "ci-repair", "pr-review", "dependency-update"];
   const rankable = (c) => RANKED_KINDS.includes(c.kind) && (c.kind !== "issue-fix" || !!c.size);
   const rankedView = (cells) => cells.filter(rankable);
-  const unrankedCount = (cells) => cells.reduce((a, c) => a + (rankable(c) ? 0 : c.n || 0), 0);
+  const unrankedBreakdown = (cells) => cells.reduce((acc, c) => {
+    if (rankable(c)) return acc;
+    const n = c.n || 0;
+    acc.total += n;
+    if (c.kind === "issue-fix" && !c.size) acc.missingSize += n;
+    else acc.otherKind += n;
+    return acc;
+  }, { total: 0, missingSize: 0, otherKind: 0 });
+  const unrankedCount = (cells) => unrankedBreakdown(cells).total;
 
   // ---- shareable state (query string) -------------------------------------
   // Filters, sort, split, drill-down selection and compare pair live in the URL.
@@ -469,7 +488,7 @@
   // ---- main -------------------------------------------------------------
   // Under Node (site/app.test.js) expose the testable helpers instead of booting the page.
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { MIN_N, MIN_N_COST, wilson, aggregate, histMedian, setWallBuckets, rateCell, costCell, applyFilter, rankable, rankedView, unrankedCount, keyCell, renderHives, renderCostBasis };
+    module.exports = { MIN_N, MIN_N_COST, wilson, aggregate, histMedian, setWallBuckets, rateCell, costCell, applyFilter, rankable, rankedView, unrankedCount, unrankedBreakdown, unrankedLabel, keyCell, renderHives, renderCostBasis };
     return;
   }
   load().then((index) => {
@@ -496,7 +515,7 @@
       const selection = applyFilter(cells, currentFilter());
       const view = rankedView(selection);
       const models = modelGroups(view, $("#f-split").checked);
-      renderStats(view, unrankedCount(selection));
+      renderStats(view, unrankedBreakdown(selection));
       renderCharts(models);
       renderTable("by-model", models, "model", "model");
       renderTable("by-harness", aggregate(view, (c) => c.harness), "harness", "harness");

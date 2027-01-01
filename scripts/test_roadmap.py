@@ -28,6 +28,7 @@ class RoadmapTest(unittest.TestCase):
         self.assertIn("A non-Hive producer path", text)
         self.assertIn("schema/result.schema.json", text)
         self.assertIn("scripts/validate.py", text)
+        self.assertIn("task.size.bucket", text)
 
     def test_roadmap_states_reported_cost_decision(self):
         text = read("ROADMAP.md")
