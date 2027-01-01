@@ -92,7 +92,13 @@ elif "exec" in args:  # kubectl exec POD -c hive -- sh -c '...'
             if os.environ.get("MOCK_AUTHOR_NO_MODEL"):
                 # a bundle whose PR is agent-authored but carries no author.model
                 b["author"] = {k: v for k, v in b["author"].items() if k != "model"}
-            emit_tar({"evidence/acme/widgets/7/deadbeef.json": json.dumps(b).encode()})
+            files = {}
+            if os.environ.get("MOCK_EVIDENCE_REPOS"):
+                for r in json.loads(os.environ["MOCK_EVIDENCE_REPOS"]):
+                    files[f"evidence/{r}/7/deadbeef.json"] = json.dumps(b).encode()
+            else:
+                files["evidence/acme/widgets/7/deadbeef.json"] = json.dumps(b).encode()
+            emit_tar(files)
     elif "launch-cost.json" in cmd:  # launch attribution store
         mode = os.environ.get("MOCK_LAUNCH_COST", "valid")
         if mode == "hang":     # a wedged pod: blocks well past any test bound
@@ -127,7 +133,10 @@ sys.exit(0)
 
 # gh mock: fails unless MOCK_GH_RESPONSE holds the GraphQL response to return.
 GH_MOCK = '''#!/usr/bin/env python3
-import os, sys
+import json, os, sys
+if "MOCK_GH_LOG" in os.environ:
+    with open(os.environ["MOCK_GH_LOG"], "a") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\\n")
 if "MOCK_GH_RESPONSE" in os.environ:
     print(os.environ["MOCK_GH_RESPONSE"])
     sys.exit(0)
@@ -537,6 +546,54 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertIn("records=0", p.stderr)
         self.assertIn("key=missing", p.stderr)
         self.assertNotIn("key=registered", p.stderr)
+
+    def test_visibility_lookup_validates_repo_names_and_uses_graphql_variables(self):
+        gh_log = os.path.join(self.root, "gh_calls.jsonl")
+        repos = [
+            "acme/widgets",
+            'evil"}{viewer{login}/repo',
+            'owner/bad"name)',
+            "bad space/repo",
+        ]
+        gh_resp = {"data": {"r1": {"nameWithOwner": "acme/widgets", "isPrivate": False}}}
+        p = self.run_sh(
+            MOCK_EVIDENCE_REPOS=json.dumps(repos),
+            MOCK_GH_LOG=gh_log,
+            MOCK_GH_RESPONSE=json.dumps(gh_resp),
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("WARN: skipping invalid repo name from evidence tree", p.stderr)
+        with open(gh_log) as f:
+            calls = [json.loads(line) for line in f]
+        self.assertEqual(len(calls), 1)
+        args = calls[0]
+        self.assertEqual(args[:2], ["api", "graphql"])
+        query_arg = [a for a in args if a.startswith("query=")][0]
+        self.assertNotIn("acme", query_arg)
+        self.assertNotIn("widgets", query_arg)
+        self.assertNotIn("evil", query_arg)
+        self.assertIn("$o1:String!", query_arg)
+        self.assertIn("$n1:String!", query_arg)
+        self.assertIn("o1=acme", args)
+        self.assertIn("n1=widgets", args)
+        with open(os.path.join(self.work, "public-repos.txt")) as f:
+            self.assertEqual(f.read().splitlines(), ["acme/widgets"])
+        recs = self.records()
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["task"]["repo"], "acme/widgets")
+
+    def test_visibility_lookup_all_invalid_repo_names_skips_gh(self):
+        gh_log = os.path.join(self.root, "gh_calls.jsonl")
+        p = self.run_sh(
+            MOCK_EVIDENCE_REPOS=json.dumps(['evil"}{viewer{login}/repo']),
+            MOCK_GH_LOG=gh_log,
+            MOCK_GH_RESPONSE=json.dumps({"data": {}}),
+        )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("WARN: skipping invalid repo name from evidence tree", p.stderr)
+        self.assertFalse(os.path.exists(gh_log))
+        with open(os.path.join(self.work, "public-repos.txt")) as f:
+            self.assertEqual(f.read().strip(), "")
 
 
 if __name__ == "__main__":
