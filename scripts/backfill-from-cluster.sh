@@ -28,6 +28,10 @@
 # Repo names are kept only for repositories GitHub reports as public; the
 # hive id is hashed (see convert-evidence.py). Re-running is idempotent: records
 # are merged into the hive/month file by stable id (the new copy wins).
+# Note: directory names under tree/evidence/<owner>/<repo>/ are spoke-controlled
+# and are never covered by the bundle seal hash or Ed25519 signature; treat them
+# as untrusted input and never interpolate them into queries, templates or paths
+# without validating against ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$.
 #
 # Signatures (#254): every bundle's seal hash is checked by
 # scripts/convert-evidence.py (a bundle whose content changed after sealing is
@@ -203,13 +207,35 @@ if [ ! -s "$WORK/namespaces.txt" ]; then
 fi
 
 # Repo visibility: one GraphQL call per 60 repos.
+# Directory names under tree/evidence/ are spoke-controlled and not seal-checked;
+# validate against GitHub's owner/name charset and pass values as GraphQL variables.
 find "$WORK" -path '*/tree/evidence/*' -mindepth 6 -maxdepth 6 -type d | awk -F/ '{print $(NF-1)"/"$NF}' | sort -u > "$WORK/repos.txt"
+: > "$WORK/repos.valid.txt"
+while IFS= read -r r; do
+  if [[ "$r" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+    printf '%s\n' "$r" >> "$WORK/repos.valid.txt"
+  else
+    printf 'WARN: skipping invalid repo name from evidence tree: %q\n' "$r" >&2
+  fi
+done < "$WORK/repos.txt"
 : > "$WORK/public-repos.txt"
-if [ -s "$WORK/repos.txt" ] && command -v gh >/dev/null; then
-  split -l 60 "$WORK/repos.txt" "$WORK/repos.chunk."
+rm -f "$WORK"/repos.chunk.*
+if [ -s "$WORK/repos.valid.txt" ] && command -v gh >/dev/null; then
+  split -l 60 "$WORK/repos.valid.txt" "$WORK/repos.chunk."
   for chunk in "$WORK"/repos.chunk.*; do
-    q="{ $(i=0; while read -r r; do i=$((i+1)); printf 'r%d: repository(owner:"%s", name:"%s") { nameWithOwner isPrivate } ' $i "${r%%/*}" "${r##*/}"; done < "$chunk") }"
-    if ! gh api graphql -f query="$q" 2>"$WORK/visibility.err" | python3 -c 'import json,sys
+    params=""
+    body=""
+    var_args=()
+    i=0
+    while IFS= read -r r; do
+      i=$((i+1))
+      [ -n "$params" ] && params+=","
+      params+="\$o${i}:String!,\$n${i}:String!"
+      body+="r${i}: repository(owner:\$o${i}, name:\$n${i}) { nameWithOwner isPrivate } "
+      var_args+=(-f "o${i}=${r%%/*}" -f "n${i}=${r##*/}")
+    done < "$chunk"
+    q="query($params){ $body }"
+    if ! gh api graphql -f query="$q" "${var_args[@]}" 2>"$WORK/visibility.err" | python3 -c 'import json,sys
 try:
     d=json.load(sys.stdin)
 except ValueError:
