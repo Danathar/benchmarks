@@ -170,6 +170,37 @@ class RunbookPagesDeployFailedTest(unittest.TestCase):
         for title in closed:
             self.assertIn("`%s`" % title, self.after, title)
 
+    def test_ports_drift_covers_the_data_contracts(self):
+        # #275: the ports check also pins the evidence-bundle fields, the
+        # launch-cost store shape and the cost-ref spelling. The runbook's
+        # Re-sync section and the alert issue body must name them and their
+        # repo-side declarations, or on-call hits an unnamed drift class.
+        section = self.runbook.split("### Re-sync the hive ports", 1)[1].split("\n### ", 1)[0]
+        flat = " ".join(section.split())
+        for phrase in ("evidence-bundle field", "launch-cost store", "cost-ref spelling",
+                       "BUNDLE_FIELDS", "LAUNCH_STORE_SHAPE",
+                       "KNOWN_BUNDLE_DIFFERENCES", "KNOWN_STORE_DIFFERENCES",
+                       "KNOWN_COST_REF_DIFFERENCES"):
+            self.assertIn(phrase, flat)
+        alert = " ".join(" ".join(job_body(self.pages_lines, "alert-on-hive-ports-drift")).split())
+        self.assertIn("evidence-bundle field list (BUNDLE_FIELDS)", alert)
+        self.assertIn("launch-cost store shape (LAUNCH_STORE_SHAPE)", alert)
+        self.assertIn("cost-ref spelling", alert)
+
+    def test_runbooks_readme_ports_drift_bullet_names_the_data_contracts(self):
+        # The index summary must not understate the gate: the drift classes
+        # are logic ports and the three hand-parsed data contracts, so a
+        # reader scanning the index knows a bundle-field or store-shape
+        # difference opens the same issue.
+        readme = read(RUNBOOKS_README)
+        seg = readme.split("`benchmarks: the model-id and harness ports have drifted from", 1)[1]
+        flat = " ".join(seg.split())
+        for phrase in ("Python ports of hive's Go logic", "hive's own test tables",
+                       "hive-owned data contracts", "evidence-bundle fields",
+                       "launch-cost store shape", "cost-ref spelling",
+                       "hive's bundle schema and store writer structs"):
+            self.assertIn(phrase, flat, phrase)
+
     def test_schedules_are_hourly_and_nightly(self):
         # The runbook calls live-verify "hourly" and the pages rebuild "nightly".
         lv = re.findall(r"cron: '([^']+)'", "\n".join(self.live_lines))
