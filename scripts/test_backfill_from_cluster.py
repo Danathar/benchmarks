@@ -171,6 +171,11 @@ class BackfillFromClusterTest(unittest.TestCase):
 
     def run_sh(self, *args, **mock_env):
         env = dict(os.environ)
+        # Skip coverage bootstrap in mock subprocesses: the mocks and the
+        # temp-tree converter copy live outside `source = scripts` and only
+        # write empty data files; validate.py's subprocess coverage is
+        # unaffected.
+        env.pop("COVERAGE_PROCESS_START", None)
         # mockbin first so kubectl/gh resolve to the mocks; python3, tar,
         # split, ... keep resolving from the real PATH.
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
