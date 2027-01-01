@@ -6,7 +6,7 @@ Cost estimation details are in the [README](README.md#methodology-estimated-cost
 
 ## 1. Canonical task kinds and size
 
-The leaderboard covers four task kinds:
+The leaderboard covers five task kinds:
 
 | `task.kind` | Work |
 |---|---|
@@ -14,10 +14,11 @@ The leaderboard covers four task kinds:
 | `ci-repair` | An agent repairs a failing CI run. |
 | `pr-review` | An agent reviews someone else's PR (role `reviewer`). |
 | `dependency-update` | An agent bumps dependencies. |
+| `security-fix` | An agent opens a PR that remediates a reported security finding (role `author`). |
 
 * `task.size.bucket` (`xs`, `s`, `m`, `l`, `xl`) is **required for `issue-fix`** records and
   optional for the others, so that issue-fix comparisons can be stratified by size.
-* Records of any other kind (`triage`, `release`, `docs`, `security-fix`, `refactor`,
+* Records of any other kind (`triage`, `release`, `docs`, `refactor`,
   `experiment`, `other`, `unknown`) are **stored but not shown on the leaderboard**.
 * The schema still accepts the wider enum; a missing `size.bucket` on an `issue-fix` record keeps
   the record in the data set but excludes it from the leaderboard until it is supplied.

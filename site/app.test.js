@@ -134,20 +134,22 @@ test("rankedView: only canonical kinds, and issue-fix only with a size bucket, r
     { id: 6, kind: "security-fix", n: 860 },
     { id: 7, kind: "issue-fix", n: 7 },          // no size bucket
     { id: 8, kind: "issue-fix", size: "", n: 9 }, // empty bucket counts as absent
+    { id: 9, kind: "triage", n: 42 },
   ];
-  assert.deepEqual(app.rankedView(cells).map((c) => c.id), [1, 2, 3, 4]);
+  assert.deepEqual(app.rankedView(cells).map((c) => c.id), [1, 2, 3, 4, 6]);
   // Cells from an index built before #144 carry no size field at all: an
   // issue-fix cell there must still not be ranked.
   assert.equal(app.rankable({ kind: "issue-fix" }), false);
   assert.equal(app.rankable({ kind: "issue-fix", size: "xs" }), true);
+  assert.equal(app.rankable({ kind: "security-fix" }), true);
   assert.equal(app.rankable({ kind: "triage" }), false);
   // The count the page shows to explain a thin table: records, not cells.
-  assert.equal(app.unrankedCount(cells), 14463 + 860 + 7 + 9);
+  assert.equal(app.unrankedCount(cells), 14463 + 7 + 9 + 42);
   assert.equal(app.unrankedCount(cells.slice(0, 4)), 0);
   assert.deepEqual(app.unrankedBreakdown(cells), {
-    total: 14463 + 860 + 7 + 9,
+    total: 14463 + 7 + 9 + 42,
     missingSize: 7 + 9,
-    otherKind: 14463 + 860,
+    otherKind: 14463 + 42,
   });
   assert.equal(
     app.unrankedLabel({ total: 10, missingSize: 0, otherKind: 10 }),

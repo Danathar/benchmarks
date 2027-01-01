@@ -268,12 +268,12 @@
   }
 
   // ---- rankability (METHODOLOGY.md §1) ----------------------------------
-  // The leaderboard ranks only the four canonical task kinds, and issue-fix
+  // The leaderboard ranks only the five canonical task kinds, and issue-fix
   // only with a size bucket (index cells carry task.size.bucket for issue-fix
   // records; "" means absent). Records of other kinds — and bucketless
   // issue-fix records — are stored (they stay in the index and the per-hive
   // table) but never reach a leaderboard, whatever filters are active.
-  const RANKED_KINDS = ["issue-fix", "ci-repair", "pr-review", "dependency-update"];
+  const RANKED_KINDS = ["issue-fix", "ci-repair", "pr-review", "dependency-update", "security-fix"];
   const rankable = (c) => RANKED_KINDS.includes(c.kind) && (c.kind !== "issue-fix" || !!c.size);
   const rankedView = (cells) => cells.filter(rankable);
   const unrankedBreakdown = (cells) => cells.reduce((acc, c) => {
