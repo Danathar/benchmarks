@@ -37,7 +37,12 @@ producer participates. The path is the one the sample records already use:
    [`schema/result.schema.json`](schema/result.schema.json). The minimum record
    is the schema's required set: `schema_version`, `id`, `published_at`,
    `source`, `agent.name` with `agent.harness`, `model.provider` with
-   `model.name`, `sandbox_runtime`, `task.kind`, `outcome.pr_opened`. Mint a
+   `model.name`, `sandbox_runtime`, `task.kind`, `outcome.pr_opened`. To reach
+   the leaderboard on `task.kind = "issue-fix"`, also include
+   `task.size.bucket` (`xs`–`xl`): the field is optional in the schema so
+   bucketless records still validate and are stored, but
+   [METHODOLOGY.md](METHODOLOGY.md) §1 excludes `issue-fix` records without a
+   size bucket from the leaderboard. Mint a
    stable anonymous `source.hive_id` (the salted-hash scheme in
    GOVERNANCE.md §5, salted with your own producer id) so your months link,
    state your producer's version in `source.hive_version`, and name your

@@ -88,6 +88,9 @@ Rates carry a 95% Wilson score interval and their n.
   the group, so a cheap-looking cell built from a few costed records is visible as such.
 * The same rule holds for any metric with nulls: the denominator is the records where the value
   was captured, and n is shown.
+* The site's stored-but-not-ranked count attributes `issue-fix` records excluded for a missing
+  `task.size.bucket` separately from non-canonical task kinds, so excluded `issue-fix` coverage is
+  visible alongside the leaderboard.
 
 ## 4. Minimum sample sizes
 

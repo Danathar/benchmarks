@@ -273,7 +273,8 @@
                 "m",
                 "l",
                 "xl"
-              ]
+              ],
+              "description": "Size bucket for the task. Optional in the schema, but required for task.kind = \"issue-fix\" records to reach the leaderboard (METHODOLOGY.md §1); bucketless issue-fix records are stored but not ranked."
             }
           }
         },
