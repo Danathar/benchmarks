@@ -110,12 +110,12 @@ async function boot(search = "", { fail = false, data } = {}) {
 
 // What the default view (author role, synthetic excluded) holds, derived from
 // the index itself so the test stays true whatever the data does.
-// METHODOLOGY.md §1 (#144): the leaderboard ranks only the four canonical
-// task kinds — issue-fix, ci-repair, pr-review, dependency-update — and
+// METHODOLOGY.md §1 (#144, #265): the leaderboard ranks only the five canonical
+// task kinds — issue-fix, ci-repair, pr-review, dependency-update, security-fix — and
 // issue-fix only with a size bucket (index cells carry task.size.bucket for
 // issue-fix records). Everything else is stored but not ranked, so this
 // mirrors the rule app.js applies and counts what it keeps out.
-const RANKED_KINDS = new Set(["issue-fix", "ci-repair", "pr-review", "dependency-update"]);
+const RANKED_KINDS = new Set(["issue-fix", "ci-repair", "pr-review", "dependency-update", "security-fix"]);
 const rankable = (c) => RANKED_KINDS.has(c.kind) && (c.kind !== "issue-fix" || c.size);
 
 function defaultView(idx) {
