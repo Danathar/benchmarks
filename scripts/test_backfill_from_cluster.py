@@ -146,30 +146,28 @@ sys.exit(1)
 
 
 class BackfillFromClusterTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = self.tmp.name
-        os.makedirs(os.path.join(self.root, "scripts"))
-        os.makedirs(os.path.join(self.root, "data"))
-        for name in ("backfill-from-cluster.sh", "convert-evidence.py",
-                     "costlib.py", "evidencesig.py", "modelid.py"):
-            shutil.copy(os.path.join(HERE, name), os.path.join(self.root, "scripts", name))
-        self.bin = os.path.join(self.root, "mockbin")
-        os.makedirs(self.bin)
-        self.write_bin("kubectl", KUBECTL_MOCK.replace("__BUNDLE__", json.dumps(BUNDLE)))
-        self.write_bin("gh", GH_MOCK)
-        self.work = os.path.join(self.root, "work")
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def write_bin(self, name, src):
-        path = os.path.join(self.bin, name)
+    @classmethod
+    def _write_bin(cls, bin_dir, name, src):
+        path = os.path.join(bin_dir, name)
         with open(path, "w") as f:
             f.write(src)
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
 
-    def run_sh(self, *args, **mock_env):
+    @classmethod
+    def _init_workspace(cls, root):
+        os.makedirs(os.path.join(root, "scripts"))
+        os.makedirs(os.path.join(root, "data"))
+        for name in ("backfill-from-cluster.sh", "convert-evidence.py",
+                     "costlib.py", "evidencesig.py", "modelid.py"):
+            shutil.copy(os.path.join(HERE, name), os.path.join(root, "scripts", name))
+        bin_dir = os.path.join(root, "mockbin")
+        os.makedirs(bin_dir)
+        cls._write_bin(bin_dir, "kubectl", KUBECTL_MOCK.replace("__BUNDLE__", json.dumps(BUNDLE)))
+        cls._write_bin(bin_dir, "gh", GH_MOCK)
+        return bin_dir, os.path.join(root, "work")
+
+    @classmethod
+    def _run_sh_in(cls, root, bin_dir, work, *args, **mock_env):
         env = dict(os.environ)
         # Skip coverage bootstrap in mock subprocesses: the mocks and the
         # temp-tree converter copy live outside `source = scripts` and only
@@ -178,12 +176,48 @@ class BackfillFromClusterTest(unittest.TestCase):
         env.pop("COVERAGE_PROCESS_START", None)
         # mockbin first so kubectl/gh resolve to the mocks; python3, tar,
         # split, ... keep resolving from the real PATH.
-        env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
         env.update(mock_env)
         return subprocess.run(
-            ["bash", os.path.join(self.root, "scripts", "backfill-from-cluster.sh"),
-             "--contexts", "mock-ctx", "--work", self.work, *args],
+            ["bash", os.path.join(root, "scripts", "backfill-from-cluster.sh"),
+             "--contexts", "mock-ctx", "--work", work, *args],
             capture_output=True, text=True, env=env)
+
+    @classmethod
+    def setUpClass(cls):
+        # Run the default clean scrape once and snapshot its work dir and
+        # data/fleet output so reader and stale-state tests don't repeat it.
+        cls._snapshot_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._snapshot_tmp.cleanup)
+        snap_root = cls._snapshot_tmp.name
+        snap_bin, cls._clean_work = cls._init_workspace(snap_root)
+        cls._clean_run = cls._run_sh_in(snap_root, snap_bin, cls._clean_work)
+        if cls._clean_run.returncode != 0:
+            raise AssertionError(f"clean scrape snapshot failed: {cls._clean_run.stderr}")
+        cls._clean_fleet = os.path.join(snap_root, "data", "fleet")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.bin, self.work = self._init_workspace(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_bin(self, name, src):
+        self._write_bin(self.bin, name, src)
+
+    def run_sh(self, *args, **mock_env):
+        return self._run_sh_in(self.root, self.bin, self.work, *args, **mock_env)
+
+    def restore_clean_snapshot(self):
+        shutil.copytree(self._clean_work, self.work, dirs_exist_ok=True)
+        fleet_dst = os.path.join(self.root, "data", "fleet")
+        if os.path.exists(fleet_dst):
+            shutil.rmtree(fleet_dst)
+        if os.path.exists(self._clean_fleet):
+            shutil.copytree(self._clean_fleet, fleet_dst)
+        return self._clean_run
 
     def records(self):
         hive_hash = hashlib.sha256(b"hivecommons-benchmarks/v1/mock-hive").hexdigest()[:16]
@@ -199,7 +233,7 @@ class BackfillFromClusterTest(unittest.TestCase):
             return f.read().strip()
 
     def test_clean_scrape_converts_records_and_summarizes(self):
-        p = self.run_sh()
+        p = self.restore_clean_snapshot()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("hive-hosted-alpha (mock-ctx): ok, records=1", p.stderr)
         self.assertIn("meta=fetched", p.stderr)
@@ -213,7 +247,7 @@ class BackfillFromClusterTest(unittest.TestCase):
             return f.read().strip()
 
     def test_fetched_launch_cost_attributes_cost_and_is_summarized(self):
-        p = self.run_sh()
+        p = self.restore_clean_snapshot()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.launch_cost_of(), "fetched")
         self.assertIn("records=1, launch-cost=fetched, costed=1+0", p.stderr)
@@ -246,13 +280,13 @@ class BackfillFromClusterTest(unittest.TestCase):
                     os.path.join(self.work, "mock-ctx", "hive-hosted-alpha", "launch-cost.json")))
 
     def test_stale_launch_cost_from_earlier_run_is_not_reused(self):
-        self.assertEqual(self.run_sh().returncode, 0)
+        self.restore_clean_snapshot()
         p = self.run_sh(MOCK_LAUNCH_COST="exec-fail")   # same --work dir
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(self.records()[0]["cost"]["basis"], "unknown")
 
     def test_failed_conversion_names_the_namespace_and_fails_the_run(self):
-        self.assertEqual(self.run_sh().returncode, 0)
+        self.restore_clean_snapshot()
         # a truncated pre-existing month file makes convert-evidence.py exit 1
         month = self.fleet_files()[0]
         with open(month, "w") as f:
@@ -289,7 +323,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertNotIn("repo", self.records()[0]["task"])
 
     def test_visibility_lookup_failure_warns_and_fails_open(self):
-        p = self.run_sh()
+        p = self.restore_clean_snapshot()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("repo visibility lookup failed", p.stderr)
         self.assertIn("mock gh: not authenticated", p.stderr)
@@ -401,7 +435,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertEqual(self.fleet_files(), [])
 
     def test_stale_meta_records_from_earlier_run_are_not_summarized(self):
-        self.assertEqual(self.run_sh().returncode, 0)   # writes records=1
+        self.restore_clean_snapshot()   # writes records=1
         p = self.run_sh(MOCK_META_FAIL="1")            # same --work dir
         self.assertNotEqual(p.returncode, 0)
         # the skipped namespace reports zero records, not the earlier run's
@@ -428,8 +462,7 @@ class BackfillFromClusterTest(unittest.TestCase):
         self.assertEqual(self.fleet_files(), [])
 
     def test_stale_tree_from_earlier_run_does_not_mask_empty_scrape(self):
-        p = self.run_sh()
-        self.assertEqual(p.returncode, 0, p.stderr)
+        self.restore_clean_snapshot()
         p = self.run_sh(MOCK_EMPTY_EVIDENCE="1")   # same --work dir, now dirty
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no evidence bundles", p.stderr)
@@ -468,7 +501,7 @@ class BackfillFromClusterTest(unittest.TestCase):
             return f.read().strip()
 
     def test_hive_without_registered_key_publishes_and_names_the_gap(self):
-        p = self.run_sh()
+        p = self.restore_clean_snapshot()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.key_of(), "missing")
         self.assertIn(f"no keys/{self.hive_hash_of()}.pub in the key registry", p.stderr)
